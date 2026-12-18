@@ -1,0 +1,80 @@
+name: Build X682C Custom Kernel
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential curl flex \
+            libncurses-dev libssl-dev libxml2 liblz4-tool python3 \
+            unzip zip cpio rsync gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi clang lld
+
+      - name: Lock SELinux to Permissive in selinuxfs.c
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          p = Path("security/selinux/selinuxfs.c")
+          src = p.read_text()
+          target = "if (new_value != old_value)"
+          patch = "new_value = 0;\n\tif (new_value != old_value)"
+          if target in src and "new_value = 0;" not in src:
+              p.write_text(src.replace(target, patch, 1))
+          EOF
+
+      - name: Apply all 1-to-1 replacements and build Image.gz-dtb
+        env:
+          ARCH: arm64
+          SUBARCH: arm64
+        run: |
+          mkdir -p out
+          cp arch/arm64/configs/x682c_open.config out/.config
+          sed -i \
+            -e "s/^# CONFIG_MODULE_FORCE_LOAD is not set$/CONFIG_MODULE_FORCE_LOAD=y/" \
+            -e "s/^# CONFIG_MODULE_FORCE_UNLOAD is not set$/CONFIG_MODULE_FORCE_UNLOAD=y/" \
+            -e "s/^CONFIG_MODVERSIONS=y$/# CONFIG_MODVERSIONS is not set/" \
+            -e "s/^CONFIG_MTK_AVB20_SUPPORT=y$/# CONFIG_MTK_AVB20_SUPPORT is not set/" \
+            -e "s/^# CONFIG_MTK_CHARGER_UNLIMITED is not set$/CONFIG_MTK_CHARGER_UNLIMITED=y/" \
+            -e "s/^# CONFIG_TCP_CONG_BBR is not set$/CONFIG_TCP_CONG_BBR=y/" \
+            -e "s/^CONFIG_DEFAULT_BIC=y$/# CONFIG_DEFAULT_BIC is not set/" \
+            -e 's/^CONFIG_DEFAULT_TCP_CONG="bic"$/CONFIG_DEFAULT_TCP_CONG="bbr"/' \
+            -e "s/^# CONFIG_NET_SCH_FQ is not set$/CONFIG_NET_SCH_FQ=y/" \
+            -e "s/^# CONFIG_BPF_JIT is not set$/CONFIG_BPF_JIT=y/" \
+            -e "s/^CONFIG_ANDROID_PARANOID_NETWORK=y$/# CONFIG_ANDROID_PARANOID_NETWORK is not set/" \
+            -e "s/^# CONFIG_THERMAL_WRITABLE_TRIPS is not set$/CONFIG_THERMAL_WRITABLE_TRIPS=y/" \
+            -e "s/^# CONFIG_DEVFREQ_GOV_PERFORMANCE is not set$/CONFIG_DEVFREQ_GOV_PERFORMANCE=y/" \
+            -e "s/^CONFIG_HZ_250=y$/# CONFIG_HZ_250 is not set/" \
+            -e "s/^# CONFIG_HZ_300 is not set$/CONFIG_HZ_300=y/" \
+            -e "s/^CONFIG_DEFAULT_CFQ=y$/# CONFIG_DEFAULT_CFQ is not set/" \
+            -e "s/^# CONFIG_DEFAULT_DEADLINE is not set$/CONFIG_DEFAULT_DEADLINE=y/" \
+            -e 's/^CONFIG_DEFAULT_IOSCHED="cfq"$/CONFIG_DEFAULT_IOSCHED="deadline"/' \
+            -e "s/^# CONFIG_IOSCHED_BFQ is not set$/CONFIG_IOSCHED_BFQ=y/" \
+            -e "s/^# CONFIG_SCHED_AUTOGROUP is not set$/CONFIG_SCHED_AUTOGROUP=y/" \
+            -e "s/^# CONFIG_CPU_FREQ_GOV_INTERACTIVE is not set$/CONFIG_CPU_FREQ_GOV_INTERACTIVE=y/" \
+            -e "s/^# CONFIG_CRYPTO_LZ4HC is not set$/CONFIG_CRYPTO_LZ4HC=y/" \
+            -e "s/^# CONFIG_CRYPTO_ZSTD is not set$/CONFIG_CRYPTO_ZSTD=y/" \
+            -e "s/^# CONFIG_EXFAT_FS is not set$/CONFIG_EXFAT_FS=y/" \
+            -e "s/^# CONFIG_NTFS_FS is not set$/CONFIG_NTFS_FS=y/" \
+            out/.config
+          make O=out olddefconfig
+          make -j"$(nproc)" O=out \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image.gz-dtb
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: X682C-Custom-Image-gz-dtb
+          path: out/arch/arm64/boot/Image.gz-dtb
